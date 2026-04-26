@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <title>Лабораторна №4 - Прийняття Управлінських Рішень</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px; background: #f4f7f6; }
+        #map { height: 600px; width: 100%; border-radius: 8px; margin-top: 15px; border: 2px solid #ccc; box-shadow: 0 4px 8px rgba(0,0,0,0.1);}
+        .control-panel { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;}
+        .btn-action { background: #3498db; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.3s; }
+        .btn-action:hover { background: #2980b9; }
+        .btn-export { background: #27ae60; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; margin-top: 10px; }
+        
+        /* Модальне вікно для кошторису */
+        #budgetModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 2000; justify-content: center; align-items: center; }
+        .modal-content { background: white; padding: 20px; border-radius: 8px; width: 80%; max-height: 80%; overflow-y: auto; position: relative; }
+        .close-btn { position: absolute; right: 20px; top: 20px; font-size: 24px; cursor: pointer; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        
+        .custom-marker { border-radius: 50%; width: 24px; height: 24px; border: 3px solid white; box-shadow: 0 0 6px rgba(0,0,0,0.6); }
+        .bg-green { background-color: #2ecc71; } .bg-orange { background-color: #f39c12; } .bg-red { background-color: #e74c3c; }
+        .chart-container { width: 100%; height: 120px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <div class="control-panel">
+        <div>
+            <h2 style="margin: 0 0 10px 0;">Система Підтримки Прийняття Рішень (Лаба №4)</h2>
+            <input type="file" id="csvFileInput" accept=".csv" style="padding: 5px; cursor: pointer;" />
+        </div>
+        <button class="btn-action" onclick="openBudgetModal()">📊 Переглянути програму та кошторис</button>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="budgetModal">
+        <div class="modal-content">
+            <span class="close-btn" onclick="closeBudgetModal()">&times;</span>
+            <h2>Програма розвитку та кошторис витрат</h2>
+            <div id="budgetTableContainer">Поки що жодних заходів не призначено.</div>
+            <button class="btn-export" onclick="exportToExcel()">⬇ Завантажити звіт (.xls)</button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map').setView([50.4501, 30.5234], 11);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OS contributors' }).addTo(map);
+        const markersLayer = L.layerGroup().addTo(map);
+
+        // 1. БАЗА ДАНИХ ЗАХОДІВ (Із цінами в тис. грн)
+        const measuresDB = {
+            "air": [
+                { id: "a1", name: "Встановлення сучасних екологічних фільтрів", cost: 1500 },
+                { id: "a2", name: "Озеленення санітарно-захисної зони", cost: 300 },
+                { id: "a3", name: "Модернізація технологічного процесу", cost: 4500 }
+            ],
+            "energy": [
+                { id: "e1", name: "Термомодернізація будівель та цехів", cost: 2000 },
+                { id: "e2", name: "Встановлення сонячної електростанції (СЕС)", cost: 3500 },
+                { id: "e3", name: "Аудит та оптимізація енергоспоживання", cost: 150 }
+            ],
+            "water": [
+                { id: "w1", name: "Реконструкція водоочисних споруд", cost: 800 },
+                { id: "w2", name: "Очищення русла та благоустрій", cost: 500 }
+            ],
+            "radiation": [
+                { id: "r1", name: "Утилізація забруднених матеріалів", cost: 1200 },
+                { id: "r2", name: "Встановлення автоматизованої системи тривоги", cost: 400 }
+            ],
+            "soil": [
+                { id: "s1", name: "Внесення біологічних препаратів для відновлення", cost: 250 },
+                { id: "s2", name: "Рекультивація забруднених земель", cost: 900 }
+            ]
+        };
+
+        const coordinates = {
+            "1": [50.4350, 30.5109], "2": [50.4541, 30.5079], "3": [50.4466, 30.5136],
+            "4": [50.4908, 30.5052], "5": [50.4215, 30.5480], "6": [50.3840, 30.5630],
+            "7": [50.5122, 30.4850], "8": [50.4320, 30.5450], "9": [50.4570, 30.3630], "10": [50.3780, 30.5010]
+        };
+
+        // 2. ГЛОБАЛЬНА ЗМІННА: ПЛАН ДІЙ (Кошик заходів)
+        let actionPlan = [];
+
+        // Функція для додавання заходу в план
+        function addMeasureToPlan(objectId, objectName, type) {
+            const selectElement = document.getElementById(`select-${objectId}`);
+            const measureJson = selectElement.value;
+            if(!measureJson) { alert("Оберіть захід зі списку!"); return; }
+            
+            const measure = JSON.parse(measureJson);
+            actionPlan.push({
+                objectName: objectName,
+                measureName: measure.name,
+                cost: measure.cost
+            });
+            
+            alert(`Захід успішно додано!\nОб'єкт: ${objectName}\nЗахід: ${measure.name}`);
+        }
+
+        document.getElementById('csvFileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            const reader = new FileReader();
+            reader.onload = function(event) { processData(event.target.result); };
+            reader.readAsText(file);
+        });
+
+        function processData(csvText) {
+            markersLayer.clearLayers();
+            const lines = csvText.split('\n');
+            const aggregatedData = {};
+
+            for(let i = 1; i < lines.length; i++) {
+                if(!lines[i].trim()) continue;
+                const [month, id, name, type, valStr, limitStr] = lines[i].split(',');
+                if (!aggregatedData[id]) aggregatedData[id] = { name, type, limit: parseFloat(limitStr), values: [] };
+                aggregatedData[id].values.push(parseFloat(valStr));
+            }
+
+            for (const id in aggregatedData) {
+                const obj = aggregatedData[id];
+                const coords = coordinates[id];
+                if (!coords) continue;
+
+                let markerColorClass = "bg-green";
+                let isProblematic = false;
+
+                // Спрощена логіка статусів з 3 лаби для визначення проблемних зон
+                const maxVal = Math.max(...obj.values);
+                if (obj.type === "energy" && (maxVal / Math.min(...obj.values) > 1.3)) { markerColorClass = "bg-red"; isProblematic = true; }
+                else if (obj.type === "air" && (obj.values.reduce((a, b) => a + b) / obj.values.length / obj.limit >= 1.0)) { markerColorClass = "bg-orange"; isProblematic = true; }
+                else if (maxVal / obj.limit > 1.0) { markerColorClass = "bg-red"; isProblematic = true; }
+
+                // Формуємо випадаючий список заходів для конкретної підсистеми
+                let measuresOptions = `<option value="">-- Оберіть захід --</option>`;
+                if(measuresDB[obj.type]) {
+                    measuresDB[obj.type].forEach(m => {
+                        measuresOptions += `<option value='{"name":"${m.name}", "cost":${m.cost}}'>${m.name} (${m.cost} тис.грн)</option>`;
+                    });
+                }
+
+                // Інтерфейс прийняття рішень у Popup
+                let decisionUI = isProblematic ? `
+                    <div style="margin-top: 10px; background: #ffeaa7; padding: 10px; border-radius: 5px;">
+                        <b>⚠️ Потрібне рішення експерта:</b><br>
+                        <select id="select-${id}" style="width:100%; margin: 5px 0; padding: 5px;">${measuresOptions}</select>
+                        <button onclick="addMeasureToPlan('${id}', '${obj.name}', '${obj.type}')" style="width:100%; background:#27ae60; color:white; border:none; padding:5px; cursor:pointer;">Додати захід до плану</button>
+                    </div>
+                ` : `<div style="margin-top: 10px; color: green; font-weight: bold;">✅ Об'єкт в нормі, втручання не потрібне.</div>`;
+
+                const popupHTML = `
+                    <div style="font-family: Arial; min-width: 280px;">
+                        <h3 style="margin: 0 0 5px 0;">${obj.name}</h3>
+                        ${decisionUI}
+                    </div>
+                `;
+
+                L.marker(coords, {icon: L.divIcon({ className: `custom-marker ${markerColorClass}`, iconSize: [24, 24] })})
+                    .bindPopup(popupHTML).addTo(markersLayer);
+            }
+        }
+
+        // 3. ФУНКЦІЇ ДЛЯ КОШТОРИСУ ТА ЕКСПОРТУ
+        function openBudgetModal() {
+            const container = document.getElementById('budgetTableContainer');
+            if (actionPlan.length === 0) {
+                container.innerHTML = "<p>Ви ще не призначили жодного заходу. Клікніть на проблемний маркер (червоний або оранжевий) на карті, щоб додати захід.</p>";
+            } else {
+                let html = `<table><tr><th>Об'єкт моніторингу</th><th>Призначений захід</th><th>Вартість (тис. грн)</th></tr>`;
+                let totalCost = 0;
+                
+                actionPlan.forEach(item => {
+                    html += `<tr><td>${item.objectName}</td><td>${item.measureName}</td><td>${item.cost}</td></tr>`;
+                    totalCost += item.cost;
+                });
+                
+                html += `<tr style="background:#f1c40f; font-weight:bold;"><td colspan="2" style="text-align:right;">РАЗОМ ЗАГАЛЬНИЙ БЮДЖЕТ:</td><td>${totalCost}</td></tr></table>`;
+                container.innerHTML = html;
+            }
+            document.getElementById('budgetModal').style.display = 'flex';
+        }
+
+        function closeBudgetModal() { document.getElementById('budgetModal').style.display = 'none'; }
+
+        function exportToExcel() {
+            if(actionPlan.length === 0) { alert("Немає даних для експорту!"); return; }
+            
+            let tableHTML = document.getElementById("budgetTableContainer").innerHTML;
+            let excelData = `
+                <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+                <head><meta charset="utf-8"></head><body>${tableHTML}</body></html>
+            `;
+            
+            let blob = new Blob([excelData], { type: 'application/vnd.ms-excel' });
+            let url = URL.createObjectURL(blob);
+            let a = document.createElement("a");
+            a.href = url;
+            a.download = "Програма_та_Кошторис_ЕкоМоніторинг.xls";
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+    </script>
+</body>
+</html>
